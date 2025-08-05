@@ -1,0 +1,72 @@
+name: AI Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+jobs:
+  ai-review:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Necessário para capturar o histórico completo do git
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+    
+    - name: Install dependencies
+      run: npm ci
+    
+    - name: Run AI Code Review
+      env:
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      run: npm run review
+    
+    - name: Comment PR with AI feedback
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const { execSync } = require('child_process');
+          
+          try {
+            // Executa o review e captura a saída
+            const output = execSync('npm run review', { 
+              encoding: 'utf8',
+              env: { ...process.env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }
+            });
+            
+            // Extrai apenas o feedback da IA (após a linha "FEEDBACK DA IA:")
+            const feedbackStart = output.indexOf('🎯 FEEDBACK DA IA:');
+            if (feedbackStart !== -1) {
+              const feedback = output.substring(feedbackStart);
+              
+              // Cria o comentário no PR
+              github.rest.issues.createComment({
+                issue_number: context.issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: `## 🤖 Análise de Código com IA\n\n${feedback}`
+              });
+            } else {
+              console.log('Feedback da IA não encontrado na saída');
+            }
+          } catch (error) {
+            console.error('Erro ao executar análise:', error.message);
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `## ❌ Erro na Análise de Código\n\nHouve um erro durante a análise de código com IA:\n\`\`\`\n${error.message}\n\`\`\``
+            });
+          }
+      env:
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }} 
